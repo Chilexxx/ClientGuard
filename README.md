@@ -117,7 +117,7 @@ and a different `server-name` per server:
 - Staff on every server see the alerts of all servers, tagged with the server name: `[survival] ⚠ Steve · ...`.
 - `/cg players` can show **the whole network**: every player online on any server (with the server name), or
   **all flags** including offline players (compass button in the window).
-- `/cg lookup <player>` shows a stored flag; `/cg clear <player>` forgets it network-wide.
+- `/cg lookup <player>` shows a stored flag; `/cg clear <player>` removes the flag and the history network-wide.
 - `/cg exempt <player>` and `/cg history <player>` work network-wide too.
 - All database work runs off the main thread.
 - Each backend needs its own `pack.public-url` that players can reach (game-port mode does not work behind a proxy).

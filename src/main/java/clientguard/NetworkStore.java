@@ -190,8 +190,11 @@ final class NetworkStore {
     void clear(UUID id, Runnable done) {
         if (!on()) { done.run(); return; }
         db.execute(() -> {
-            if (alive()) try (PreparedStatement st = conn.prepareStatement("DELETE FROM cg_players WHERE uuid=?")) {
-                st.setString(1, id.toString()); st.executeUpdate();
+            if (alive()) try {
+                for (String table : new String[]{"cg_players", "cg_history"})
+                    try (PreparedStatement st = conn.prepareStatement("DELETE FROM " + table + " WHERE uuid=?")) {
+                        st.setString(1, id.toString()); st.executeUpdate();
+                    }
             } catch (Exception e) { pl.getLogger().warning("network clear: " + e.getMessage()); }
             Bukkit.getScheduler().runTask(pl, done);
         });

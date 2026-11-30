@@ -481,9 +481,17 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         sessions.remove(e.getPlayer().getUniqueId());
     }
 
+    /** Channels a proxy (BungeeCord, Velocity) or the game itself registers for every player: not the client's mods. */
+    private boolean proxyChannel(String ch) {
+        String c = ch.toLowerCase(Locale.ROOT);
+        if (c.equals("bungeecord") || c.startsWith("bungeecord:") || c.startsWith("velocity:") || c.startsWith("minecraft:")) return true;
+        for (String x : getConfig().getStringList("ignored-channels")) if (c.equalsIgnoreCase(x)) return true;
+        return false;
+    }
+
     @EventHandler public void onChannel(PlayerRegisterChannelEvent e) {
         Session s = sessions.get(e.getPlayer().getUniqueId());
-        if (s != null) s.channels.add(e.getChannel());
+        if (s != null && !proxyChannel(e.getChannel())) s.channels.add(e.getChannel());
     }
 
     @EventHandler public void onTab(AsyncTabCompleteEvent e) {
@@ -1141,9 +1149,12 @@ public final class ClientGuard extends JavaPlugin implements Listener {
                     UUID id = rec != null ? rec.uuid() : Bukkit.getOfflinePlayer(args[1]).getUniqueId();
                     network.clear(id, () -> {
                         data.set(id + ".wrap", null);
+                        data.set(id + ".history", null);
+                        data.set(id + ".clean", null);
+                        saveData();
                         Session cur = sessions.get(id);
                         if (cur != null) { synchronized (cur) { cur.reasons.clear(); } cur.networkClient = null; cur.alerted = false; cur.localPoints = false; cur.networkWritten = 0; }
-                        sender.sendMessage(Messages.note("Cleared " + args[1] + " on the whole network."));
+                        sender.sendMessage(Messages.note("Cleared " + args[1] + ": flag and history removed" + (network.on() ? " on the whole network." : ".")));
                     });
                 });
             }

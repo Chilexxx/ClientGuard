@@ -232,7 +232,7 @@ final class Messages {
         to.sendMessage(cmd(label, "history <player>", "every past check of a player"));
         to.sendMessage(cmd(label, "exempt <player>", "never check or flag this player (toggle)"));
         to.sendMessage(cmd(label, "lookup <player>", "stored flag from any server of the network"));
-        to.sendMessage(cmd(label, "clear <player>", "forget a player's flag on the whole network"));
+        to.sendMessage(cmd(label, "clear <player>", "forget a player's flag and history (whole network)"));
         to.sendMessage(cmd(label, "points", "how the score works"));
         to.sendMessage(cmd(label, "reload", "reload config.yml"));
     }

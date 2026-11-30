@@ -103,6 +103,10 @@ client-names:
   quilt: Quilt
   fabric: Fabric
 
+# Plugin channels that are not the client's own (BungeeCord, velocity:*, minecraft:* are always ignored:
+# proxies register them for every player). Add channels your proxy plugins register, e.g. "luckperms:update".
+ignored-channels: []
+
 # Which of the client-names above are cheat or bot clients: recognising one adds known-cheat points.
 # Launchers (Lunar, Feather...) and loaders (Fabric, Forge) are only named, not flagged.
 cheat-clients: [Mineflayer bot, AltoClef bot, Baritone, Meteor Client, Wurst, Aoba Client, LiquidBounce, Aristois,
