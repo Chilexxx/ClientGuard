@@ -122,6 +122,17 @@ and a different `server-name` per server:
 - All database work runs off the main thread.
 - Each backend needs its own `pack.public-url` that players can reach (game-port mode does not work behind a proxy).
 
+## Velocity proxy (optional)
+`ClientGuard-Velocity.jar` (build: `./gradlew :velocity:build`, Java 25 / Velocity 4) goes in the proxy's
+`plugins/`. It adds what only a proxy can do, next to the Paper plugin on the backends (the sign check needs a
+world, so it stays on the backends):
+- **Checks every backend's resource pack in one place** (`pack.wrap-server-packs`): the proxy hands each player
+  their own copy of the pack a backend sends and checks how it is downloaded. Backends then need no pack port.
+- A probe pack from the proxy after the first server connect, plus brand and plugin-channel checks.
+- Alerts to staff on the proxy (`clientguard.alerts`), `/cgp info <player>`, `/cgp reload`.
+- With `network.enabled=true` (MySQL, the same database as the backends) its flags count on every server.
+Settings: `plugins/clientguard/config.properties`. Open `pack.http-port` (25569) on the proxy.
+
 ## Commands (`clientguard.admin`, ops)
 - `/cg players` opens a window with **every online player** (45 per page, any number of pages), flagged first.
   Each head shows the client, status colour, score, findings, mods, brand and when it was checked.
