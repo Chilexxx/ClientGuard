@@ -1,0 +1,18 @@
+name: ClientGuard
+version: 1.0.0
+main: clientguard.ClientGuard
+api-version: "1.21"
+description: Detects hacked, modified and bot clients, including ones that hide or spoof what they are
+commands:
+  clientguard:
+    description: ClientGuard commands
+    usage: /clientguard <players|check|info|reload> [player]
+    aliases: [cg]
+    permission: clientguard.admin
+permissions:
+  clientguard.admin:
+    default: op
+  clientguard.alerts:
+    default: op
+  clientguard.bypass:
+    default: false
