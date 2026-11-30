@@ -118,6 +118,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         volatile boolean checking; boolean exempt; long checkedAt;      // for the players window
         String packSummary = "-", signSummary = "-";
         String networkClient; boolean localPoints; int networkWritten;   // network-wide results
+        long networkCleanAt;                                             // passed a check on another server
         final List<String> mods = new ArrayList<>();      // mods seen through the sign probe
         final Set<String> scanProbes = ConcurrentHashMap.newKeySet();
         int score() { return reasons.values().stream().mapToInt(Integer::intValue).sum(); }
@@ -445,7 +446,10 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         Session joined = new Session();
         sessions.put(p.getUniqueId(), joined);
-        if (network.on()) network.load(p.getUniqueId(), rec -> applyNetwork(p, joined, rec));
+        if (network.on()) network.load(p.getUniqueId(), rec -> {
+            if (rec != null) joined.networkCleanAt = rec.cleanAt();
+            applyNetwork(p, joined, rec);
+        });
         if (serverPacks.on()) Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!p.isOnline() || exempt(p)) return;
             ServerPacks.Hit h = serverPacks.lastHit.get(p.getUniqueId());
@@ -453,11 +457,12 @@ public final class ClientGuard extends JavaPlugin implements Listener {
             applyServerPack(p, joined, fresh ? h : null);       // cached pack: no new download, use the last one
         }, 40L);
         if (!getConfig().getBoolean("probe-on-join", true)) return;
-        long last = data.getLong(p.getUniqueId() + ".clean", 0);
-        long hours = getConfig().getLong("recheck-hours", 12);
-        if (hours > 0 && System.currentTimeMillis() - last < hours * 3600_000L) return;
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!p.isOnline()) return;
+            // passed recently here or on another server of the network: not checked again
+            long last = Math.max(data.getLong(p.getUniqueId() + ".clean", 0), joined.networkCleanAt);
+            long hours = getConfig().getLong("recheck-hours", 12);
+            if (hours > 0 && System.currentTimeMillis() - last < hours * 3600_000L) return;
             if (exempt(p)) { Session s = sessions.get(p.getUniqueId()); if (s != null) s.exempt = true; return; }
             startProbe(p);
         },
@@ -869,6 +874,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
             data.set(p.getUniqueId() + ".clean", System.currentTimeMillis());
             data.set(p.getUniqueId() + ".name", p.getName());
             saveData();
+            if (network != null) network.markClean(p.getUniqueId(), p.getName());
         }
     }
 
@@ -977,13 +983,14 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         String client = identify(p, s);
         if (score >= getConfig().getInt("alert-score", 3)) {
             String msg = "[ClientGuard] " + p.getName() + " is using " + client + " - score " + score + " - " + String.join("; ", scored);
-            log("ALERT " + msg);
-            staffChat(Messages.line(this, p, s));
+            boolean quiet = quiet(p.getUniqueId(), score);           // already announced, or /cg suppress
+            log((quiet ? "ALERT (not repeated) " : "ALERT ") + msg);
+            if (!quiet) { staffChat(Messages.line(this, p, s)); noteAlert(p.getUniqueId(), score); }
             s.alerted = true;
             if (s.localPoints && score > s.networkWritten && network != null) {      // share it with the network
                 s.networkWritten = score;
                 Map<String, Integer> rs; synchronized (s) { rs = new LinkedHashMap<>(s.reasons); }
-                network.flagged(p, client, score, rs, new LinkedHashMap<>(d));
+                network.flagged(p, client, score, rs, new LinkedHashMap<>(d), !quiet);
             }
         }
     }
@@ -1049,6 +1056,26 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         if (on != null) return on.getUniqueId();
         var off = Bukkit.getOfflinePlayerIfCached(name);
         return off != null ? off.getUniqueId() : null;
+    }
+
+    private final Map<UUID, long[]> localLastAlert = new ConcurrentHashMap<>();
+
+    private void noteAlert(UUID id, int score) {
+        long[] v = {System.currentTimeMillis(), score};
+        localLastAlert.put(id, v);
+        if (network != null) network.noteAlert(id, v[0], score);
+    }
+
+    /** True = do not show this alert: the player is suppressed (/cg suppress), or the same finding was already
+     *  announced on any server within alert-cooldown-minutes (no repeat when they change zones). */
+    boolean quiet(UUID id, int score) {
+        long now = System.currentTimeMillis();
+        if (data.getLong("suppress." + id + ".until", 0) > now) return true;
+        if (network != null && network.suppressed.getOrDefault(id, 0L) > now) return true;
+        long cool = getConfig().getLong("alert-cooldown-minutes", 60) * 60_000L;
+        for (long[] last : new long[][]{localLastAlert.get(id), network == null ? null : network.lastAlert.get(id)})
+            if (last != null && now - last[0] < cool && score <= last[1]) return true;
+        return false;
     }
 
     /** An alert written by another server of the network. */
@@ -1136,6 +1163,28 @@ public final class ClientGuard extends JavaPlugin implements Listener {
                     sender.sendMessage(Messages.note(res + ". The fake players vanish within a minute."));
                 });
             }
+            case "suppress", "mute" -> {
+                if (args.length < 2) {
+                    List<String> names = new ArrayList<>();
+                    var sec = data.getConfigurationSection("suppress");
+                    long now = System.currentTimeMillis();
+                    if (sec != null) for (String k : sec.getKeys(false))
+                        if (sec.getLong(k + ".until", 0) > now) names.add(sec.getString(k + ".name"));
+                    sender.sendMessage(Messages.note("Alerts hidden until midnight: " + (names.isEmpty() ? "nobody" : String.join(", ", names))
+                            + (network.on() ? " | network-wide: " + network.suppressed.size() : "") + ". Toggle with /cg suppress <player>."));
+                    return true;
+                }
+                UUID id = uuidOf(args[1]);
+                if (id == null) { sender.sendMessage(Messages.error("Unknown player (never joined this server): " + args[1])); return true; }
+                long now = System.currentTimeMillis();
+                boolean on = !(data.getLong("suppress." + id + ".until", 0) > now || network.suppressed.getOrDefault(id, 0L) > now);
+                long until = on ? java.time.LocalDate.now().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() : 0;
+                data.set("suppress." + id, on ? Map.of("name", args[1], "until", until) : null);
+                saveData();
+                network.setSuppress(id, args[1], sender.getName(), until);
+                sender.sendMessage(Messages.note(on ? "Alerts for " + args[1] + " are hidden until midnight" + (network.on() ? " on the whole network" : "")
+                        + ". Still logged and shown in /cg players." : "Alerts for " + args[1] + " are shown again."));
+            }
             case "lookup" -> {
                 if (args.length < 2) { sender.sendMessage(Messages.error("/cg lookup <player>")); return true; }
                 if (!network.on()) { sender.sendMessage(Messages.error("Network results are off (network.enabled in config.yml).")); return true; }
@@ -1168,7 +1217,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
     }
 
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return List.of("players", "check", "info", "history", "lookup", "exempt", "clear", "points", "reload");
+        if (args.length == 1) return List.of("players", "check", "info", "history", "lookup", "suppress", "exempt", "clear", "points", "reload");
         if (args.length == 2) return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         return List.of();
     }

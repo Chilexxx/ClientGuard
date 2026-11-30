@@ -95,6 +95,7 @@ public final class VelocityGuard {
     private final Map<String, byte[]> packs = new ConcurrentHashMap<>();             // original backend packs by URL
     private final Set<String> fetching = ConcurrentHashMap.newKeySet();
     private final Map<String, Wrap> wraps = new ConcurrentHashMap<>();
+    private final Map<UUID, String> wrappedIds = new ConcurrentHashMap<>();       // backend pack ids handed out as copies
     private final byte[] secret = new byte[16];
     private ServerSocket http;
     private final ExecutorService pool = Executors.newFixedThreadPool(4, r -> { Thread t = new Thread(r, "ClientGuard-http"); t.setDaemon(true); return t; });
@@ -247,6 +248,8 @@ public final class VelocityGuard {
 
     @Subscribe
     public void onPackStatus(PlayerResourcePackStatusEvent e) {
+        if (wrappedIds.containsKey(e.getPackId()))
+            log("server pack " + e.getPlayer().getUsername() + ": status " + e.getStatus());
         Session s = sessions.get(e.getPlayer().getUniqueId());
         if (s == null || s.packId == null || !s.packId.equals(e.getPackId())) return;
         String st = e.getStatus().name();
@@ -286,14 +289,24 @@ public final class VelocityGuard {
 
     // ================================================================ the backend servers' own packs
     @Subscribe
-    public void onBackendPack(ServerResourcePackSendEvent e) {
-        if (!b("pack.wrap-server-packs", true) || http == null) return;
+    public com.velocitypowered.api.event.EventTask onBackendPack(ServerResourcePackSendEvent e) {
+        if (!b("pack.wrap-server-packs", true) || http == null) return null;
+        String url = e.getProvidedResourcePack().getUrl();
+        if (url == null || url.contains("/cg/") || url.contains("/cgw/")) return null;
+        if (packs.containsKey(url)) { wrapPack(e); return null; }
+        // first time this pack is seen: fetch it once (the event waits), then hand out the copy
+        return com.velocitypowered.api.event.EventTask.async(() -> { fetchNow(url); if (packs.containsKey(url)) wrapPack(e); });
+    }
+
+    private void wrapPack(ServerResourcePackSendEvent e) {
         ResourcePackInfo in = e.getProvidedResourcePack();
         String url = in.getUrl();
-        if (url == null || url.contains("/cg/") || url.contains("/cgw/")) return;
         byte[] orig = packs.get(url);
-        if (orig == null) { fetch(url); return; }                     // first time: passed on unchanged
         Player p = e.getServerConnection().getPlayer();
+        // Velocity will not swap a pack the player already has loaded (same id): leave it, the result of the
+        // earlier download stands
+        for (ResourcePackInfo applied : p.getAppliedResourcePacks())
+            if (applied.getId().equals(in.getId())) { log("server pack " + p.getUsername() + ": already loaded, not checked again this session"); return; }
         try {
             long hours = Math.max(1, i("pack.wrap-refresh-hours", 24));
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -310,12 +323,14 @@ public final class VelocityGuard {
                 } catch (Exception ex) { throw new IllegalStateException(ex); }
             });
             e.setProvidedResourcePack(in.asBuilder(base(p) + "/cgw/" + token + ".zip").setHash(w.sha1()).build());
+            wrappedIds.put(in.getId(), p.getUsername());
+            log("server pack " + p.getUsername() + ": handed out own copy " + token + " of " + url);
         } catch (Exception ex) { log.warning("server pack for " + p.getUsername() + ": " + ex); }
     }
 
-    private void fetch(String url) {
-        if (!fetching.add(url)) return;
-        pool.execute(() -> {
+    private void fetchNow(String url) {
+        synchronized (fetching) {
+            if (packs.containsKey(url)) return;
             try {
                 HttpClient hc = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(15)).build();
                 HttpResponse<byte[]> r = hc.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMinutes(5)).build(),
@@ -326,9 +341,9 @@ public final class VelocityGuard {
                 packs.put(url, r.body());
                 log.info("Server pack ready for download checks (" + r.body().length / 1024 + " KB): " + url);
             } catch (Exception ex) {
-                log.warning("Cannot fetch server pack " + url + ": " + ex.getMessage());
-            } finally { fetching.remove(url); }
-        });
+                log.warning("Cannot fetch server pack " + url + " - its downloads are not checked: " + ex.getMessage());
+            }
+        }
     }
 
     // ================================================================ HTTP

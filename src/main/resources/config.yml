@@ -140,6 +140,9 @@ weights:
   mod-found: 0                # a mod translation key resolved on a client that admits being modded
 
 alert-score: 3
+# The same finding is not announced again within this time, on any server (no repeat on a zone change).
+# A higher score is always announced. /cg suppress <player> hides a player's alerts until midnight.
+alert-cooldown-minutes: 60
 
 alert-permission: clientguard.alerts    # who sees alerts in chat (ops have it)
 chat-every-check: true                  # also post clean results to that chat (green), not only alerts

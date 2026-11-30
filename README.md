@@ -119,6 +119,8 @@ and a different `server-name` per server:
   **all flags** including offline players (compass button in the window).
 - `/cg lookup <player>` shows a stored flag; `/cg clear <player>` removes the flag and the history network-wide.
 - `/cg exempt <player>` and `/cg history <player>` work network-wide too.
+- An alert is announced once: the same finding is not repeated on another server for `alert-cooldown-minutes`
+  (60), so changing zones does not re-alert. A player who passed a check is not re-checked on the next zone.
 - All database work runs off the main thread.
 - Each backend needs its own `pack.public-url` that players can reach (game-port mode does not work behind a proxy).
 
@@ -140,6 +142,7 @@ Settings: `plugins/clientguard/config.properties`. Open `pack.http-port` (25569)
   Left-click a head for details, right-click to check that player again.
 - `/cg info <player>` result card with [Check again] - `/cg check <player>` check again (no pack)
 - `/cg history <player>` every past check (date, server, client, points) - spot a pattern before acting
+- `/cg suppress <player>` hide a player's alerts until midnight, on every server (toggle; still logged)
 - `/cg exempt <player>` never check or flag a trusted player (toggle; `/cg exempt` lists them)
 - `/cg lookup|clear <player>` network flags - `/cg points` how the score works - `/cg reload`
 - `/cg loadtest [n]` adds n fake players (default 500) to the network window for a minute and reports the

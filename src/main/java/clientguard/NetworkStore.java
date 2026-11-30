@@ -29,7 +29,7 @@ import java.util.function.Consumer;
 final class NetworkStore {
     /** A stored player result. reasons: id -> points, details: id -> text. */
     record Record(UUID uuid, String name, String client, int score, Map<String, Integer> reasons,
-                  Map<String, String> details, String server, long updated) { }
+                  Map<String, String> details, String server, long updated, long cleanAt) { }
 
     /** A player online somewhere on the network, as its server last reported it (every few seconds). */
     record Online(UUID uuid, String name, String server, String client, String state, int score, String reasons,
@@ -42,6 +42,10 @@ final class NetworkStore {
     volatile List<Online> online = List.of();
     volatile List<Record> flaggedAll = List.of();
     volatile Set<UUID> exempt = Set.of();
+    /** Last alert per player on any server: {time, score}. Alerts within the cooldown are not repeated. */
+    final Map<UUID, long[]> lastAlert = new java.util.concurrent.ConcurrentHashMap<>();
+    /** /cg suppress: player -> alerts hidden until this time. */
+    volatile Map<UUID, Long> suppressed = Map.of();
 
     private final ClientGuard pl;
     private final ExecutorService db = Executors.newSingleThreadExecutor(r -> {
@@ -70,6 +74,13 @@ final class NetworkStore {
                 try (ResultSet r = conn.createStatement().executeQuery("SELECT MAX(id) FROM cg_alerts")) {
                     lastAlertId = r.next() ? r.getLong(1) : 0;
                 }
+                try (PreparedStatement st = conn.prepareStatement("SELECT uuid, at, score FROM cg_alerts WHERE at>?")) {
+                    st.setLong(1, System.currentTimeMillis() - 86_400_000L);
+                    try (ResultSet r = st.executeQuery()) {
+                        while (r.next()) noteAlert(UUID.fromString(r.getString(1)), r.getLong(2), r.getInt(3));
+                    }
+                }
+                refresh();
                 pl.getLogger().info("Network results on (" + (mysql ? "MySQL" : "SQLite") + "), this server: " + server);
             } catch (Exception e) {
                 pl.getLogger().severe("Network database not reachable - results stay on this server: " + e.getMessage());
@@ -112,6 +123,7 @@ final class NetworkStore {
                     + " name VARCHAR(16), client VARCHAR(160), score INT, reasons TEXT)");
             s.execute("CREATE TABLE IF NOT EXISTS cg_online (uuid VARCHAR(36) PRIMARY KEY, name VARCHAR(16), server VARCHAR(64),"
                     + " client VARCHAR(160), state VARCHAR(16), score INT, reasons TEXT, brand VARCHAR(64), updated BIGINT)");
+            s.execute("CREATE TABLE IF NOT EXISTS cg_suppress (uuid VARCHAR(36) PRIMARY KEY, name VARCHAR(16), until_at BIGINT, by_name VARCHAR(32))");
             s.execute("CREATE TABLE IF NOT EXISTS cg_exempt (uuid VARCHAR(36) PRIMARY KEY, name VARCHAR(16), by_name VARCHAR(32), at BIGINT)");
             s.execute("CREATE TABLE IF NOT EXISTS cg_history (id " + auto + ", at BIGINT, server VARCHAR(64), uuid VARCHAR(36),"
                     + " name VARCHAR(16), client VARCHAR(160), score INT, reasons TEXT)");
@@ -153,7 +165,7 @@ final class NetworkStore {
 
     // ------------------------------------------------------------ writes
     /** A player was flagged here: store it for the network and announce it to the other servers. */
-    void flagged(Player p, String client, int score, Map<String, Integer> reasons, Map<String, String> details) {
+    void flagged(Player p, String client, int score, Map<String, Integer> reasons, Map<String, String> details, boolean announce) {
         if (!on()) return;
         UUID id = p.getUniqueId(); String name = p.getName(); long now = System.currentTimeMillis();
         String enc = encode(reasons, details);
@@ -161,7 +173,7 @@ final class NetworkStore {
             if (!alive()) return;
             try {
                 upsert(id, name, client, score, enc, now);
-                try (PreparedStatement st = conn.prepareStatement(
+                if (announce) try (PreparedStatement st = conn.prepareStatement(
                         "INSERT INTO cg_alerts (at, server, uuid, name, client, score, reasons) VALUES (?,?,?,?,?,?,?)")) {
                     st.setLong(1, now); st.setString(2, server); st.setString(3, id.toString()); st.setString(4, name);
                     st.setString(5, cut(client, 160)); st.setInt(6, score); st.setString(7, enc);
@@ -210,14 +222,14 @@ final class NetworkStore {
         db.execute(() -> {
             Record rec = null;
             if (alive()) try (PreparedStatement st = conn.prepareStatement(
-                    "SELECT uuid, name, client, score, reasons, server, updated FROM cg_players WHERE " + where + " ORDER BY updated DESC")) {
+                    "SELECT uuid, name, client, score, reasons, server, updated, clean_at FROM cg_players WHERE " + where + " ORDER BY updated DESC")) {
                 st.setString(1, arg);
                 try (ResultSet r = st.executeQuery()) {
                     if (r.next()) {
                         Map<String, Integer> reasons = new LinkedHashMap<>(); Map<String, String> details = new LinkedHashMap<>();
                         decode(r.getString(5), reasons, details);
                         rec = new Record(UUID.fromString(r.getString(1)), r.getString(2), r.getString(3), r.getInt(4),
-                                reasons, details, r.getString(6), r.getLong(7));
+                                reasons, details, r.getString(6), r.getLong(7), r.getLong(8));
                     }
                 }
             } catch (Exception e) { pl.getLogger().warning("network read: " + e.getMessage()); }
@@ -230,7 +242,7 @@ final class NetworkStore {
     private void pollAlerts() {
         if (conn == null || lastAlertId < 0 || !alive()) return;
         try (PreparedStatement st = conn.prepareStatement(
-                "SELECT id, server, name, client, score, reasons FROM cg_alerts WHERE id > ? ORDER BY id")) {
+                "SELECT id, server, name, client, score, reasons, uuid FROM cg_alerts WHERE id > ? ORDER BY id")) {
             st.setLong(1, lastAlertId);
             try (ResultSet r = st.executeQuery()) {
                 while (r.next()) {
@@ -238,10 +250,52 @@ final class NetworkStore {
                     if (server.equals(r.getString(2))) continue;
                     String from = r.getString(2), name = r.getString(3), client = r.getString(4), enc = r.getString(6);
                     int score = r.getInt(5);
-                    Bukkit.getScheduler().runTask(pl, () -> pl.networkAlert(from, name, client, score, enc));
+                    UUID who = UUID.fromString(r.getString(7));
+                    Bukkit.getScheduler().runTask(pl, () -> { if (!pl.quiet(who, score)) pl.networkAlert(from, name, client, score, enc);
+                        noteAlert(who, System.currentTimeMillis(), score); });
                 }
             }
         } catch (Exception e) { pl.getLogger().fine("network poll: " + e.getMessage()); }
+    }
+
+    void noteAlert(UUID id, long at, int score) {
+        lastAlert.merge(id, new long[]{at, score}, (o, n) -> n[0] >= o[0] ? new long[]{n[0], Math.max(n[1], o[1])} : o);
+    }
+
+    /** Hides a player's alerts on every server until the given time (0 = lift it). */
+    void setSuppress(UUID id, String name, String by, long until) {
+        Map<UUID, Long> copy = new java.util.HashMap<>(suppressed);
+        if (until > 0) copy.put(id, until); else copy.remove(id);
+        suppressed = Map.copyOf(copy);
+        if (!on()) return;
+        db.execute(() -> {
+            if (!alive()) return;
+            try {
+                try (PreparedStatement st = conn.prepareStatement("DELETE FROM cg_suppress WHERE uuid=?")) {
+                    st.setString(1, id.toString()); st.executeUpdate();
+                }
+                if (until > 0) try (PreparedStatement st = conn.prepareStatement("INSERT INTO cg_suppress (uuid, name, until_at, by_name) VALUES (?,?,?,?)")) {
+                    st.setString(1, id.toString()); st.setString(2, name); st.setLong(3, until); st.setString(4, by); st.executeUpdate();
+                }
+            } catch (Exception e) { pl.getLogger().warning("network suppress: " + e.getMessage()); }
+        });
+    }
+
+    /** A passed check counts on every server (no re-check on the next zone). */
+    void markClean(UUID id, String name) {
+        if (!on()) return;
+        long now = System.currentTimeMillis();
+        db.execute(() -> {
+            if (!alive()) return;
+            String sql = mysql
+                    ? "INSERT INTO cg_players (uuid, name, client, score, reasons, server, updated, clean_at) VALUES (?,?,'',0,'',?,0,?)"
+                      + " ON DUPLICATE KEY UPDATE name=VALUES(name), clean_at=VALUES(clean_at)"
+                    : "INSERT INTO cg_players (uuid, name, client, score, reasons, server, updated, clean_at) VALUES (?,?,'',0,'',?,0,?)"
+                      + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name, clean_at=excluded.clean_at";
+            try (PreparedStatement st = conn.prepareStatement(sql)) {
+                st.setString(1, id.toString()); st.setString(2, name); st.setString(3, server); st.setLong(4, now); st.executeUpdate();
+            } catch (Exception e) { pl.getLogger().fine("network clean: " + e.getMessage()); }
+        });
     }
 
     // ------------------------------------------------------------ online players, exempt list, history
@@ -341,7 +395,7 @@ final class NetworkStore {
                         Map<String, Integer> reasons = new LinkedHashMap<>(); Map<String, String> details = new LinkedHashMap<>();
                         decode(r.getString(5), reasons, details);
                         fl.add(new Record(UUID.fromString(r.getString(1)), r.getString(2), r.getString(3), r.getInt(4),
-                                reasons, details, r.getString(6), r.getLong(7)));
+                                reasons, details, r.getString(6), r.getLong(7), 0));
                     }
                 }
             }
@@ -349,7 +403,12 @@ final class NetworkStore {
             try (ResultSet r = conn.createStatement().executeQuery("SELECT uuid FROM cg_exempt")) {
                 while (r.next()) ex.add(UUID.fromString(r.getString(1)));
             }
-            online = List.copyOf(on); flaggedAll = List.copyOf(fl); exempt = Set.copyOf(ex);
+            Map<UUID, Long> sup = new java.util.HashMap<>();
+            try (PreparedStatement st = conn.prepareStatement("SELECT uuid, until_at FROM cg_suppress WHERE until_at>?")) {
+                st.setLong(1, now);
+                try (ResultSet r = st.executeQuery()) { while (r.next()) sup.put(UUID.fromString(r.getString(1)), r.getLong(2)); }
+            }
+            online = List.copyOf(on); flaggedAll = List.copyOf(fl); exempt = Set.copyOf(ex); suppressed = Map.copyOf(sup);
         } catch (Exception e) { pl.getLogger().fine("network refresh: " + e.getMessage()); }
     }
 
