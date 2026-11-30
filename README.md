@@ -41,8 +41,8 @@ the same way, and looks at *how* it answers:
      `pack.mode: game-port` to serve the pack on the Minecraft port itself (no extra port needed).
 4. `/cg reload` after config changes.
 
-Start with **alerts only** (the default: `actions: []`). Watch `plugins/ClientGuard/detections.log` for a few days,
-then add actions, for example `- "kick %player% Modified client detected: %client%"`.
+ClientGuard **never kicks or bans** anyone: it alerts staff, who decide. Everything is also logged in
+`plugins/ClientGuard/detections.log`.
 
 ## What players see
 - 3 s after joining: a resource-pack prompt (`pack.prompt`) for an **empty** pack (nothing changes in game).
@@ -74,7 +74,7 @@ then add actions, for example `- "kick %player% Modified client detected: %clien
 | `sign-ignored` | the sign editor was opened (player alive) and the client never answered, or answered empty (bots) | 3 |
 | `modded-brand`, `mod-found` | honest modded clients (fabric, forge, lunar) and their mods: information only | 0 |
 
-`alert-score: 3` messages staff with `clientguard.alerts`; `action-score: 8` runs `actions` once.
+`alert-score: 3` messages staff with `clientguard.alerts`. Nothing is kicked or banned automatically.
 With `chat-every-check: true` (default) staff get a line for every check: **red** = flagged (any cheat client),
 yellow = modded but nothing cheat-like, green = clean. Hover a line for the findings, click it for `/cg info`.
 Every cheat signal weighs at least `alert-score`, so anything the checks see is alerted.
@@ -103,7 +103,7 @@ The name comes from, in this order:
 
 A client that says "vanilla" but shows mods or hides things is "Modified client posing as Vanilla" (or e.g.
 "Meteor Client posing as Vanilla"). Tags: `[hides itself]`, `[plugin scanner]`; found mods are listed as
-"(with Sodium, Mod Menu)". `/cg info <player>` shows the same, and actions can use `%client%`.
+"(with Sodium, Mod Menu)". `/cg info <player>` shows the same.
 
 ## Networks (several servers)
 Install ClientGuard on every backend server and turn on `network:` in each config, with the same database

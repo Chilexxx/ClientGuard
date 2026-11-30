@@ -114,7 +114,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
     static final class Session {
         final Map<String, Integer> reasons = new LinkedHashMap<>();
         final Set<String> channels = ConcurrentHashMap.newKeySet();
-        int commandScans; boolean alerted; boolean actioned;
+        int commandScans; boolean alerted;
         volatile boolean checking; boolean exempt; long checkedAt;      // for the players window
         String packSummary = "-", signSummary = "-";
         String networkClient; boolean localPoints; int networkWritten;   // network-wide results
@@ -971,14 +971,6 @@ public final class ClientGuard extends JavaPlugin implements Listener {
                 s.networkWritten = score;
                 Map<String, Integer> rs; synchronized (s) { rs = new LinkedHashMap<>(s.reasons); }
                 network.flagged(p, client, score, rs, new LinkedHashMap<>(d));
-            }
-        }
-        if (score >= getConfig().getInt("action-score", 8) && !s.actioned) {
-            s.actioned = true;
-            String reasons = String.join(", ", s.reasons.entrySet().stream().filter(en -> en.getValue() > 0).map(Map.Entry::getKey).toList());
-            for (String cmd : getConfig().getStringList("actions")) {
-                String c = cmd.replace("%player%", p.getName()).replace("%score%", String.valueOf(score)).replace("%reasons%", reasons).replace("%client%", client);
-                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), c);
             }
         }
     }

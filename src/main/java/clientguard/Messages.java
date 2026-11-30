@@ -14,7 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Chat output: one styled line per result, details on hover, actions on click. */
+/** Chat output: one styled line per result, details on hover, more on click. */
 final class Messages {
     private Messages() { }
 
@@ -100,7 +100,7 @@ final class Messages {
         out.add(Component.text("Brand: ", MUTED).append(brand(pl, p, s)));
         out.add(row("Score", s.score() + " pts", s.score() > 0 ? CHEAT : CLEAN)
                 .hoverEvent(HoverEvent.showText(Component.text("Each finding adds points. " + pl.getConfig().getInt("alert-score", 3)
-                        + "+ = flagged (red), " + pl.getConfig().getInt("action-score", 8) + "+ = actions run.\nClick: /cg points", MUTED)))
+                        + "+ = flagged (red alert to staff).\nClick: /cg points", MUTED)))
                 .clickEvent(ClickEvent.runCommand("/cg points")));
         Map<String, String> d = pl.details.getOrDefault(p.getUniqueId(), Map.of());
         boolean any = false;
@@ -114,7 +114,7 @@ final class Messages {
         synchronized (s) { if (!s.mods.isEmpty()) out.add(row("Mods seen", String.join(", ", s.mods), MODDED)); }
         out.add(row("Pack check", s.packSummary, NamedTextColor.WHITE));
         out.add(row("Sign check", s.signSummary, NamedTextColor.WHITE));
-        if (withHint) out.add(Component.text("Click for details and actions", DIM, TextDecoration.ITALIC));
+        if (withHint) out.add(Component.text("Click for details", DIM, TextDecoration.ITALIC));
         return out;
     }
 
@@ -163,13 +163,13 @@ final class Messages {
     };
 
     static void points(ClientGuard pl, CommandSender to) {
-        int alert = pl.getConfig().getInt("alert-score", 3), action = pl.getConfig().getInt("action-score", 8);
+        int alert = pl.getConfig().getInt("alert-score", 3);
         to.sendMessage(Component.text("─".repeat(20), DIM));
         to.sendMessage(prefix().append(Component.text("how the score works", NamedTextColor.WHITE)));
         to.sendMessage(Component.text("Every check that finds something adds points. Points add up per player.", MUTED));
         to.sendMessage(Component.text().append(Component.text("  0 ", CLEAN)).append(Component.text("clean or honest modded client", MUTED)).build());
         to.sendMessage(Component.text().append(Component.text("  " + alert + "+ ", CHEAT)).append(Component.text("flagged: red alert to staff", MUTED)).build());
-        to.sendMessage(Component.text().append(Component.text("  " + action + "+ ", CHEAT)).append(Component.text("actions in the config run (kick, ban...)", MUTED)).build());
+        to.sendMessage(Component.text("ClientGuard never kicks or bans: staff decide.", MUTED));
         to.sendMessage(Component.text("Findings (hover for details):", MUTED));
         for (String[] f : FINDINGS) {
             int w = pl.weight(f[0]);
@@ -204,7 +204,7 @@ final class Messages {
     static void help(CommandSender to, String label) {
         to.sendMessage(prefix().append(Component.text("commands", NamedTextColor.WHITE)));
         to.sendMessage(cmd(label, "players", "window with every online player and their client"));
-        to.sendMessage(cmd(label, "info <player>", "result, findings and actions"));
+        to.sendMessage(cmd(label, "info <player>", "result and findings"));
         to.sendMessage(cmd(label, "check <player>", "check again now (no resource pack)"));
         to.sendMessage(cmd(label, "lookup <player>", "stored flag from any server of the network"));
         to.sendMessage(cmd(label, "clear <player>", "forget a player's flag on the whole network"));

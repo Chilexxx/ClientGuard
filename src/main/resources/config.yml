@@ -1,5 +1,5 @@
 # ClientGuard - detects hacked, modified and bot clients, including ones that hide or spoof what they are.
-# Every check adds points (weights below). Alerts go to staff at alert-score, actions run at action-score.
+# Every check adds points (weights below). Alerts go to staff at alert-score. ClientGuard never kicks or bans.
 
 probe-on-join: true
 join-delay-ticks: 60          # wait after join before probing (3 s)
@@ -135,10 +135,6 @@ weights:
   mod-found: 0                # a mod translation key resolved on a client that admits being modded
 
 alert-score: 3
-action-score: 8
-# Console commands run once at action-score. %player%, %client%, %score%, %reasons% are filled in. Empty = alerts only.
-actions: []
-#  - "kick %player% Modified client detected: %client%"
 
 alert-permission: clientguard.alerts    # who sees alerts in chat (ops have it)
 chat-every-check: true                  # also post clean results to that chat (green), not only alerts
