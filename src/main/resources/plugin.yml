@@ -6,7 +6,7 @@ description: Detects hacked, modified and bot clients, including ones that hide 
 commands:
   clientguard:
     description: ClientGuard commands
-    usage: /clientguard <players|check|info|reload> [player]
+    usage: /clientguard <players|info|check|history|exempt|lookup|clear|points|loadtest|reload> [player]
     aliases: [cg]
     permission: clientguard.admin
 permissions:

@@ -10,8 +10,12 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,6 +30,18 @@ final class NetworkStore {
     /** A stored player result. reasons: id -> points, details: id -> text. */
     record Record(UUID uuid, String name, String client, int score, Map<String, Integer> reasons,
                   Map<String, String> details, String server, long updated) { }
+
+    /** A player online somewhere on the network, as its server last reported it (every few seconds). */
+    record Online(UUID uuid, String name, String server, String client, String state, int score, String reasons,
+                  String brand, long updated) { }
+
+    /** One past check. */
+    record Hist(long at, String server, String client, int score, String reasons) { }
+
+    /** Refreshed every poll: who is online where, every stored flag, the network exempt list. */
+    volatile List<Online> online = List.of();
+    volatile List<Record> flaggedAll = List.of();
+    volatile Set<UUID> exempt = Set.of();
 
     private final ClientGuard pl;
     private final ExecutorService db = Executors.newSingleThreadExecutor(r -> {
@@ -61,7 +77,7 @@ final class NetworkStore {
             }
         });
         long every = Math.max(1, c.getLong("alert-poll-seconds", 3)) * 20L;
-        pollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(pl, () -> db.execute(this::pollAlerts), every, every).getTaskId();
+        pollTask = Bukkit.getScheduler().runTaskTimerAsynchronously(pl, () -> db.execute(() -> { pollAlerts(); refresh(); }), every, every).getTaskId();
     }
 
     void stop() {
@@ -93,6 +109,11 @@ final class NetworkStore {
             s.execute("CREATE TABLE IF NOT EXISTS cg_players (uuid VARCHAR(36) PRIMARY KEY, name VARCHAR(16), client VARCHAR(160),"
                     + " score INT, reasons TEXT, server VARCHAR(64), updated BIGINT, clean_at BIGINT)");
             s.execute("CREATE TABLE IF NOT EXISTS cg_alerts (id " + auto + ", at BIGINT, server VARCHAR(64), uuid VARCHAR(36),"
+                    + " name VARCHAR(16), client VARCHAR(160), score INT, reasons TEXT)");
+            s.execute("CREATE TABLE IF NOT EXISTS cg_online (uuid VARCHAR(36) PRIMARY KEY, name VARCHAR(16), server VARCHAR(64),"
+                    + " client VARCHAR(160), state VARCHAR(16), score INT, reasons TEXT, brand VARCHAR(64), updated BIGINT)");
+            s.execute("CREATE TABLE IF NOT EXISTS cg_exempt (uuid VARCHAR(36) PRIMARY KEY, name VARCHAR(16), by_name VARCHAR(32), at BIGINT)");
+            s.execute("CREATE TABLE IF NOT EXISTS cg_history (id " + auto + ", at BIGINT, server VARCHAR(64), uuid VARCHAR(36),"
                     + " name VARCHAR(16), client VARCHAR(160), score INT, reasons TEXT)");
         }
     }
@@ -218,6 +239,162 @@ final class NetworkStore {
                 }
             }
         } catch (Exception e) { pl.getLogger().fine("network poll: " + e.getMessage()); }
+    }
+
+    // ------------------------------------------------------------ online players, exempt list, history
+    /** This server's online players (built on the main thread); stored off the main thread. */
+    void publish(List<Online> rows) {
+        if (!on()) return;
+        long now = System.currentTimeMillis();
+        db.execute(() -> publishNow(server, rows, now));
+    }
+
+    /** Runs on the db thread. */
+    private void publishNow(String server, List<Online> rows, long now) {
+        {
+            if (!alive()) return;
+            String sql = mysql
+                    ? "INSERT INTO cg_online (uuid, name, server, client, state, score, reasons, brand, updated) VALUES (?,?,?,?,?,?,?,?,?)"
+                      + " ON DUPLICATE KEY UPDATE name=VALUES(name), server=VALUES(server), client=VALUES(client), state=VALUES(state),"
+                      + " score=VALUES(score), reasons=VALUES(reasons), brand=VALUES(brand), updated=VALUES(updated)"
+                    : "INSERT INTO cg_online (uuid, name, server, client, state, score, reasons, brand, updated) VALUES (?,?,?,?,?,?,?,?,?)"
+                      + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name, server=excluded.server, client=excluded.client,"
+                      + " state=excluded.state, score=excluded.score, reasons=excluded.reasons, brand=excluded.brand, updated=excluded.updated";
+            try {
+                boolean auto = conn.getAutoCommit();
+                conn.setAutoCommit(false);
+                try (PreparedStatement st = conn.prepareStatement(sql)) {
+                    for (Online o : rows) {
+                        st.setString(1, o.uuid().toString()); st.setString(2, o.name()); st.setString(3, server);
+                        st.setString(4, cut(o.client(), 160)); st.setString(5, o.state()); st.setInt(6, o.score());
+                        st.setString(7, o.reasons()); st.setString(8, cut(o.brand(), 64)); st.setLong(9, now);
+                        st.addBatch();
+                    }
+                    st.executeBatch();
+                }
+                try (PreparedStatement st = conn.prepareStatement("DELETE FROM cg_online WHERE server=? AND updated<?")) {
+                    st.setString(1, server); st.setLong(2, now); st.executeUpdate();          // players who left
+                }
+                conn.commit();
+                conn.setAutoCommit(auto);
+            } catch (Exception e) {
+                try { conn.rollback(); conn.setAutoCommit(true); } catch (Exception ignored) { }
+                pl.getLogger().fine("network publish: " + e.getMessage());
+            }
+        }
+    }
+
+    /** /cg loadtest: n fake players on a fake server "loadtest"; reports {write ms, read ms, rows seen}. */
+    void loadTest(int n, Consumer<long[]> done) {
+        db.execute(() -> {
+            String[] clients = {"Vanilla", "Fabric (with Sodium)", "Meteor Client posing as Vanilla", "Lunar Client", "Wurst", "Forge"};
+            String[] states = {"CLEAN", "MODDED", "CHEAT", "CLEAN", "CHEAT", "MODDED"};
+            List<Online> rows = new ArrayList<>();
+            java.util.Random r = new java.util.Random(1);
+            for (int i = 0; i < n; i++) {
+                int k = r.nextInt(clients.length);
+                boolean bad = states[k].equals("CHEAT");
+                rows.add(new Online(UUID.nameUUIDFromBytes(("loadtest" + i).getBytes()), "LoadBot" + i, "loadtest", clients[k],
+                        states[k], bad ? 16 : 0, bad ? "known-cheat\t10\tload test\nbrand-spoof\t6\tload test\n" : "", "vanilla", 0));
+            }
+            long t0 = System.nanoTime();
+            publishNow("loadtest", rows, System.currentTimeMillis());
+            long t1 = System.nanoTime();
+            refresh();
+            long t2 = System.nanoTime();
+            long seen = online.stream().filter(o -> o.server().equals("loadtest")).count();
+            long[] out = {(t1 - t0) / 1_000_000, (t2 - t1) / 1_000_000, seen};
+            Bukkit.getScheduler().runTask(pl, () -> done.accept(out));
+        });
+        // the fake players disappear by themselves (no updates for 20 s); remove the rows too
+        Bukkit.getScheduler().runTaskLaterAsynchronously(pl, () -> db.execute(() -> {
+            if (alive()) try (PreparedStatement st = conn.prepareStatement("DELETE FROM cg_online WHERE server='loadtest'")) {
+                st.executeUpdate();
+            } catch (Exception ignored) { }
+        }), 20L * 60);
+    }
+
+    private void refresh() {
+        if (conn == null || !alive()) return;
+        long now = System.currentTimeMillis();
+        try {
+            List<Online> on = new ArrayList<>();
+            try (PreparedStatement st = conn.prepareStatement(
+                    "SELECT uuid, name, server, client, state, score, reasons, brand, updated FROM cg_online WHERE updated>?")) {
+                st.setLong(1, now - 20_000L);
+                try (ResultSet r = st.executeQuery()) {
+                    while (r.next()) on.add(new Online(UUID.fromString(r.getString(1)), r.getString(2), r.getString(3),
+                            r.getString(4), r.getString(5), r.getInt(6), r.getString(7), r.getString(8), r.getLong(9)));
+                }
+            }
+            List<Record> fl = new ArrayList<>();
+            long days = pl.getConfig().getLong("network.remember-days", 30);
+            try (PreparedStatement st = conn.prepareStatement(
+                    "SELECT uuid, name, client, score, reasons, server, updated FROM cg_players WHERE score>=? AND updated>? ORDER BY updated DESC LIMIT 5000")) {
+                st.setInt(1, pl.getConfig().getInt("alert-score", 3));
+                st.setLong(2, days > 0 ? now - days * 86_400_000L : 0);
+                try (ResultSet r = st.executeQuery()) {
+                    while (r.next()) {
+                        Map<String, Integer> reasons = new LinkedHashMap<>(); Map<String, String> details = new LinkedHashMap<>();
+                        decode(r.getString(5), reasons, details);
+                        fl.add(new Record(UUID.fromString(r.getString(1)), r.getString(2), r.getString(3), r.getInt(4),
+                                reasons, details, r.getString(6), r.getLong(7)));
+                    }
+                }
+            }
+            Set<UUID> ex = new HashSet<>();
+            try (ResultSet r = conn.createStatement().executeQuery("SELECT uuid FROM cg_exempt")) {
+                while (r.next()) ex.add(UUID.fromString(r.getString(1)));
+            }
+            online = List.copyOf(on); flaggedAll = List.copyOf(fl); exempt = Set.copyOf(ex);
+        } catch (Exception e) { pl.getLogger().fine("network refresh: " + e.getMessage()); }
+    }
+
+    void setExempt(UUID id, String name, String by, boolean exempted) {
+        if (!on()) return;
+        Set<UUID> copy = new HashSet<>(exempt);
+        if (exempted) copy.add(id); else copy.remove(id);
+        exempt = Set.copyOf(copy);
+        db.execute(() -> {
+            if (!alive()) return;
+            try {
+                try (PreparedStatement st = conn.prepareStatement("DELETE FROM cg_exempt WHERE uuid=?")) {
+                    st.setString(1, id.toString()); st.executeUpdate();
+                }
+                if (exempted) try (PreparedStatement st = conn.prepareStatement("INSERT INTO cg_exempt (uuid, name, by_name, at) VALUES (?,?,?,?)")) {
+                    st.setString(1, id.toString()); st.setString(2, name); st.setString(3, by); st.setLong(4, System.currentTimeMillis());
+                    st.executeUpdate();
+                }
+            } catch (Exception e) { pl.getLogger().warning("network exempt: " + e.getMessage()); }
+        });
+    }
+
+    void addHistory(UUID id, String name, String client, int score, String enc) {
+        if (!on()) return;
+        long now = System.currentTimeMillis();
+        db.execute(() -> {
+            if (!alive()) return;
+            try (PreparedStatement st = conn.prepareStatement(
+                    "INSERT INTO cg_history (at, server, uuid, name, client, score, reasons) VALUES (?,?,?,?,?,?,?)")) {
+                st.setLong(1, now); st.setString(2, server); st.setString(3, id.toString()); st.setString(4, name);
+                st.setString(5, cut(client, 160)); st.setInt(6, score); st.setString(7, enc);
+                st.executeUpdate();
+            } catch (Exception e) { pl.getLogger().fine("network history: " + e.getMessage()); }
+        });
+    }
+
+    void history(String name, Consumer<List<Hist>> then) {
+        db.execute(() -> {
+            List<Hist> out = new ArrayList<>();
+            if (alive()) try (PreparedStatement st = conn.prepareStatement(
+                    "SELECT at, server, client, score, reasons FROM cg_history WHERE LOWER(name)=LOWER(?) ORDER BY at DESC LIMIT 15")) {
+                st.setString(1, name);
+                try (ResultSet r = st.executeQuery()) {
+                    while (r.next()) out.add(new Hist(r.getLong(1), r.getString(2), r.getString(3), r.getInt(4), r.getString(5)));
+                }
+            } catch (Exception e) { pl.getLogger().warning("network history read: " + e.getMessage()); }
+            Bukkit.getScheduler().runTask(pl, () -> then.accept(out));
+        });
     }
 
     private static String cut(String s, int n) { return s == null ? null : s.length() > n ? s.substring(0, n) : s; }

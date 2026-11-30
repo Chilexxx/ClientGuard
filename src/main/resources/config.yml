@@ -65,6 +65,7 @@ mod-keys:
   Iris: options.iris.shaderPackSelection
   Xaero Minimap: gui.xaero_minimap_settings
   Litematica: litematica.gui.title.configs
+  ThunderHack: descriptions.combat.aimbot
 
 # Key bindings that mods register (even hidden ones). Vanilla sends the raw name back; with the mod installed
 # the bound key comes back (e.g. "V"). Catches clients whose texts never go through the game's translations.

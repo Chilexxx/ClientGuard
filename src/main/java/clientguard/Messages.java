@@ -195,6 +195,29 @@ final class Messages {
                 .hoverEvent(HoverEvent.showText(Component.join(JoinConfiguration.newlines(), hover)));
     }
 
+    /** /cg history: newest first. */
+    static void history(CommandSender to, String name, List<NetworkStore.Hist> list) {
+        to.sendMessage(Component.text("\u2500".repeat(20), DIM));
+        to.sendMessage(prefix().append(Component.text("history of " + name, NamedTextColor.WHITE)));
+        if (list.isEmpty()) to.sendMessage(Component.text("No checks recorded yet.", MUTED));
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("dd MMM HH:mm");
+        for (NetworkStore.Hist h : list) {
+            boolean bad = h.score() > 0;
+            String ids = h.reasons();
+            if (ids != null && ids.contains("\t")) {                    // network form: id \t points \t detail lines
+                Map<String, Integer> rs = new java.util.LinkedHashMap<>(); Map<String, String> ds = new java.util.LinkedHashMap<>();
+                NetworkStore.decode(ids, rs, ds);
+                ids = String.join(", ", rs.keySet());
+            }
+            to.sendMessage(Component.text().append(Component.text(f.format(new java.util.Date(h.at())) + " ", MUTED))
+                    .append(Component.text("[" + h.server() + "] ", DIM))
+                    .append(Component.text(h.client(), bad ? CHEAT : CLEAN))
+                    .append(Component.text(bad ? "  " + h.score() + " pts" : "  clean", bad ? CHEAT : CLEAN))
+                    .hoverEvent(HoverEvent.showText(Component.text(ids == null || ids.isEmpty() ? "no findings" : ids, MUTED))).build());
+        }
+        to.sendMessage(Component.text("\u2500".repeat(20), DIM));
+    }
+
     static Component button(String text, String command, TextColor c) {
         return Component.text("[" + text + "]", c)
                 .hoverEvent(HoverEvent.showText(Component.text(command, MUTED)))
@@ -206,6 +229,8 @@ final class Messages {
         to.sendMessage(cmd(label, "players", "window with every online player and their client"));
         to.sendMessage(cmd(label, "info <player>", "result and findings"));
         to.sendMessage(cmd(label, "check <player>", "check again now (no resource pack)"));
+        to.sendMessage(cmd(label, "history <player>", "every past check of a player"));
+        to.sendMessage(cmd(label, "exempt <player>", "never check or flag this player (toggle)"));
         to.sendMessage(cmd(label, "lookup <player>", "stored flag from any server of the network"));
         to.sendMessage(cmd(label, "clear <player>", "forget a player's flag on the whole network"));
         to.sendMessage(cmd(label, "points", "how the score works"));

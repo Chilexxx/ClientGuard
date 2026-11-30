@@ -4,7 +4,10 @@ A Paper 26.2 plugin that detects **hacked, modified and bot clients**: Meteor, W
 cheat clients, packet/exploit toolkits, Mineflayer-style bots and headless clients, including clients that
 **hide or spoof** what they are (fake "vanilla" brand, translation/keybind blockers, resource-pack spoofers).
 
-Jar: `build/ClientGuard.jar`. Build: `PAPER_LIBS=<paper server>/libraries ./build.sh` (JDK 21+; also runs the tests).
+Build (JDK 21+, also runs the tests):
+- `./gradlew build` -> `build/libs/ClientGuard.jar` (downloads paper-api from repo.papermc.io), or offline:
+  `./gradlew build -PpaperLibs=<paper server>/libraries`
+- or without Gradle: `PAPER_LIBS=<paper server>/libraries ./build.sh` -> `build/ClientGuard.jar`
 
 ## How it works
 Cheat clients try to look vanilla. ClientGuard asks the client a few questions a vanilla client always answers
@@ -112,7 +115,10 @@ and a different `server-name` per server:
   file all servers can reach (same machine).
 - A player flagged on any server is flagged on all of them as soon as they join (for `remember-days`, default 30).
 - Staff on every server see the alerts of all servers, tagged with the server name: `[survival] ⚠ Steve · ...`.
+- `/cg players` can show **the whole network**: every player online on any server (with the server name), or
+  **all flags** including offline players (compass button in the window).
 - `/cg lookup <player>` shows a stored flag; `/cg clear <player>` forgets it network-wide.
+- `/cg exempt <player>` and `/cg history <player>` work network-wide too.
 - All database work runs off the main thread.
 - Each backend needs its own `pack.public-url` that players can reach (game-port mode does not work behind a proxy).
 
@@ -121,7 +127,15 @@ and a different `server-name` per server:
   Each head shows the client, status colour, score, findings, mods, brand and when it was checked.
   Filter (All / Flagged / Modded / Clean / Not checked), refresh, page arrows; the summary shows the counts.
   Left-click a head for details, right-click to check that player again.
-- `/cg info <player>` result card with [Check again] - `/cg check <player>` check again (no pack) - `/cg points` how the score works - `/cg lookup|clear <player>` network flags - `/cg reload`
+- `/cg info <player>` result card with [Check again] - `/cg check <player>` check again (no pack)
+- `/cg history <player>` every past check (date, server, client, points) - spot a pattern before acting
+- `/cg exempt <player>` never check or flag a trusted player (toggle; `/cg exempt` lists them)
+- `/cg lookup|clear <player>` network flags - `/cg points` how the score works - `/cg reload`
+- `/cg loadtest [n]` adds n fake players (default 500) to the network window for a minute and reports the
+  database and window times and the tick time
+
+Measured with `/cg loadtest` (SQLite): 500 players - database write 5 ms, read 1 ms; 2000 players - 7 ms / 3 ms,
+all off the main thread; tick time unchanged.
 
 ## Tested (local Paper 26.2)
 - A Fabric client with its anti-fingerprint protection off: **score 0** (Java HTTP, vanilla sign), in both

@@ -2,3 +2,4 @@ build/
 *.class
 .idea/
 *.iml
+.gradle/

@@ -152,6 +152,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         serverPacks.prefetch();
         network = new NetworkStore(this);
         network.start();
+        Bukkit.getScheduler().runTaskTimer(this, this::publishOnline, 100L, 100L);   // network players window
         getLogger().info("ClientGuard enabled (pack mode: " + getConfig().getString("pack.mode") + ")");
     }
 
@@ -351,6 +352,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         else if (kind == HttpKind.OTHER) addReason(p, s, "other-http", when + ": downloaded by a non-Java HTTP client");
         s.packSummary = when + ": " + kindText(kind);
         if (s.checkedAt == 0) s.checkedAt = System.currentTimeMillis();
+        if (h != null && kind != HttpKind.JAVA && kind != HttpKind.PROXIED) recordHistory(p, s);
         if (s.score() >= getConfig().getInt("alert-score", 3) && !s.alerted) judge(p, s);
     }
 
@@ -429,6 +431,8 @@ public final class ClientGuard extends JavaPlugin implements Listener {
     // ================================================================ events
     private boolean exempt(Player p) {
         if (p.hasPermission("clientguard.bypass")) return true;
+        if (data.isSet("exempt." + p.getUniqueId())) return true;                       // /cg exempt
+        if (network != null && network.exempt.contains(p.getUniqueId())) return true;   // /cg exempt on another server
         String prefix = getConfig().getString("exempt-uuid-prefix", "");
         if (!prefix.isEmpty() && p.getUniqueId().toString().startsWith(prefix)) return true;
         String brand = p.getClientBrandName();
@@ -852,6 +856,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         judge(p, s);
         if (s.score() < getConfig().getInt("alert-score", 3) && getConfig().getBoolean("chat-every-check", true))
             staffChat(Messages.line(this, p, s));
+        recordHistory(p, s);
         if (s.score() < getConfig().getInt("alert-score", 3)) {
             data.set(p.getUniqueId() + ".clean", System.currentTimeMillis());
             data.set(p.getUniqueId() + ".name", p.getName());
@@ -997,6 +1002,47 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         judge(p, s);
     }
 
+    /** Every few seconds: this server's players and their results, for /cg players on every server. */
+    private void publishOnline() {
+        if (network == null || !network.on()) return;
+        List<NetworkStore.Online> rows = new ArrayList<>();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            Session s = sessions.get(p.getUniqueId());
+            Messages.State st = Messages.state(this, p, s);
+            String enc = "";
+            if (s != null) { Map<String, Integer> rs; synchronized (s) { rs = new LinkedHashMap<>(s.reasons); }
+                enc = NetworkStore.encode(rs, details.getOrDefault(p.getUniqueId(), Map.of())); }
+            rows.add(new NetworkStore.Online(p.getUniqueId(), p.getName(), network.server, s == null ? "-" : identify(p, s),
+                    st.name(), s == null ? 0 : s.score(), enc, String.valueOf(p.getClientBrandName()), 0));
+        }
+        network.publish(rows);
+    }
+
+    /** Every finished check, for /cg history: in the network database, or in players.yml (last 20). */
+    private void recordHistory(Player p, Session s) {
+        Map<String, Integer> rs; synchronized (s) { rs = new LinkedHashMap<>(s.reasons); }
+        String client = identify(p, s);
+        if (network != null && network.on()) {
+            network.addHistory(p.getUniqueId(), p.getName(), client, s.score(),
+                    NetworkStore.encode(rs, details.getOrDefault(p.getUniqueId(), Map.of())));
+            return;
+        }
+        List<String> h = new ArrayList<>(data.getStringList(p.getUniqueId() + ".history"));
+        h.add(0, System.currentTimeMillis() + "\t" + client + "\t" + s.score() + "\t"
+                + String.join(", ", rs.entrySet().stream().filter(e -> e.getValue() > 0).map(Map.Entry::getKey).toList()));
+        while (h.size() > 20) h.remove(h.size() - 1);
+        data.set(p.getUniqueId() + ".history", h);
+        data.set(p.getUniqueId() + ".name", p.getName());
+        saveData();
+    }
+
+    private UUID uuidOf(String name) {
+        Player on = Bukkit.getPlayerExact(name);
+        if (on != null) return on.getUniqueId();
+        var off = Bukkit.getOfflinePlayerIfCached(name);
+        return off != null ? off.getUniqueId() : null;
+    }
+
     /** An alert written by another server of the network. */
     void networkAlert(String from, String name, String client, int score, String enc) {
         Map<String, Integer> rs = new LinkedHashMap<>(); Map<String, String> ds = new LinkedHashMap<>();
@@ -1030,7 +1076,59 @@ public final class ClientGuard extends JavaPlugin implements Listener {
                 Messages.info(this, sender, p, sessions.computeIfAbsent(p.getUniqueId(), k -> new Session()));
             }
             case "points", "score", "explain" -> Messages.points(this, sender);
-            case "lookup", "history" -> {
+            case "history" -> {
+                if (args.length < 2) { sender.sendMessage(Messages.error("/cg history <player>")); return true; }
+                if (network.on()) network.history(args[1], list -> Messages.history(sender, args[1], list));
+                else {
+                    UUID id = uuidOf(args[1]);
+                    List<NetworkStore.Hist> list = new ArrayList<>();
+                    if (id != null) for (String line : data.getStringList(id + ".history")) {
+                        String[] f = line.split("\t", 4);
+                        if (f.length == 4) list.add(new NetworkStore.Hist(Long.parseLong(f[0]), "here", f[1], Integer.parseInt(f[2]), f[3]));
+                    }
+                    Messages.history(sender, args[1], list);
+                }
+            }
+            case "exempt" -> {
+                if (args.length < 2) {
+                    var sec = data.getConfigurationSection("exempt");
+                    List<String> names = new ArrayList<>();
+                    if (sec != null) for (String k : sec.getKeys(false)) names.add(sec.getString(k));
+                    sender.sendMessage(Messages.note("Exempt here: " + (names.isEmpty() ? "nobody" : String.join(", ", names))
+                            + (network.on() ? " | network-wide: " + network.exempt.size() + " players" : "")
+                            + ". Toggle with /cg exempt <player>."));
+                    return true;
+                }
+                UUID id = uuidOf(args[1]);
+                if (id == null) { sender.sendMessage(Messages.error("Unknown player (never joined this server): " + args[1])); return true; }
+                boolean now = !(data.isSet("exempt." + id) || network.exempt.contains(id));
+                data.set("exempt." + id, now ? args[1] : null);
+                saveData();
+                network.setExempt(id, args[1], sender.getName(), now);
+                Session cur = sessions.get(id);
+                if (cur != null) cur.exempt = now;
+                sender.sendMessage(Messages.note(args[1] + (now ? " is now exempt: never checked or flagged" : " is no longer exempt")
+                        + (network.on() ? " (whole network)." : ".")));
+            }
+            case "loadtest" -> {
+                if (!network.on()) { sender.sendMessage(Messages.error("Load test needs network: enabled (it uses the database).")); return true; }
+                int n = args.length > 1 ? Math.max(1, Math.min(5000, Integer.parseInt(args[1]))) : 500;
+                sender.sendMessage(Messages.note("Load test: " + n + " fake players on server \"loadtest\"..."));
+                double msptBefore = Bukkit.getAverageTickTime();
+                network.loadTest(n, t -> {
+                    String res = "database write " + t[0] + " ms, read " + t[1] + " ms (off the main thread), " + t[2] + " fake players seen";
+                    if (sender instanceof Player viewer) {
+                        long a = System.nanoTime();
+                        new PlayersMenu(this, viewer).open(0);
+                        long ms = (System.nanoTime() - a) / 1_000_000;
+                        res += "; window opened in " + ms + " ms";
+                    }
+                    res += String.format("; tick time %.1f ms before, %.1f ms now (50 ms = lag)", msptBefore, Bukkit.getAverageTickTime());
+                    log("loadtest " + n + ": " + res);
+                    sender.sendMessage(Messages.note(res + ". The fake players vanish within a minute."));
+                });
+            }
+            case "lookup" -> {
                 if (args.length < 2) { sender.sendMessage(Messages.error("/cg lookup <player>")); return true; }
                 if (!network.on()) { sender.sendMessage(Messages.error("Network results are off (network.enabled in config.yml).")); return true; }
                 network.loadByName(args[1], rec -> sender.sendMessage(rec == null
@@ -1059,7 +1157,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
     }
 
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return List.of("players", "check", "info", "lookup", "clear", "points", "reload");
+        if (args.length == 1) return List.of("players", "check", "info", "history", "lookup", "exempt", "clear", "points", "reload");
         if (args.length == 2) return Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
         return List.of();
     }
