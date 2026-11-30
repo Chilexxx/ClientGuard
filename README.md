@@ -137,3 +137,6 @@ and a different `server-name` per server:
   leaves nothing for these checks. Movement and combat cheats are for an anticheat (e.g. Grim) to catch.
 - Where packs are not forced, a client can decline the probe pack without being flagged; the sign, brand and
   scan checks still run. `pack.required: true` closes that gap but disconnects honest players who click No.
+
+## License
+MIT - see [LICENSE](LICENSE). Use it, change it, share it, also in your own or paid projects; you do not have to publish your changes. Just keep the copyright notice.
