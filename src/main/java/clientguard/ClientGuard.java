@@ -119,6 +119,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         String packSummary = "-", signSummary = "-";
         String networkClient; boolean localPoints; int networkWritten;   // network-wide results
         long networkCleanAt;                                             // passed a check on another server
+        boolean shownNow;                                                // the last result went to staff chat
         final List<String> mods = new ArrayList<>();      // mods seen through the sign probe
         final Set<String> scanProbes = ConcurrentHashMap.newKeySet();
         int score() { return reasons.values().stream().mapToInt(Integer::intValue).sum(); }
@@ -866,9 +867,15 @@ public final class ClientGuard extends JavaPlugin implements Listener {
                 : s.reasons.containsKey("translation-blocked") || s.reasons.containsKey("keybind-blocked") ? "blocked" : "answered";
         s.checkedAt = System.currentTimeMillis();
         s.checking = false;
+        s.shownNow = false;
         judge(p, s);
-        if (s.score() < getConfig().getInt("alert-score", 3) && getConfig().getBoolean("chat-every-check", true))
-            staffChat(Messages.line(this, p, s));
+        boolean clean = s.score() < getConfig().getInt("alert-score", 3);
+        if (clean && getConfig().getBoolean("chat-every-check", true)) { staffChat(Messages.line(this, p, s)); s.shownNow = true; }
+        // whoever asked for this check always gets the answer, also inside the alert cooldown
+        List<CommandSender> asked = requesters.remove(p.getUniqueId());
+        String perm = getConfig().getString("alert-permission", "clientguard.alerts");
+        if (asked != null) for (CommandSender c : asked)
+            if (!s.shownNow || !c.hasPermission(perm) || !(c instanceof Player)) c.sendMessage(Messages.line(this, p, s));
         recordHistory(p, s);
         if (s.score() < getConfig().getInt("alert-score", 3)) {
             data.set(p.getUniqueId() + ".clean", System.currentTimeMillis());
@@ -985,7 +992,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
             String msg = "[ClientGuard] " + p.getName() + " is using " + client + " - score " + score + " - " + String.join("; ", scored);
             boolean quiet = quiet(p.getUniqueId(), score);           // already announced, or /cg suppress
             log((quiet ? "ALERT (not repeated) " : "ALERT ") + msg);
-            if (!quiet) { staffChat(Messages.line(this, p, s)); noteAlert(p.getUniqueId(), score); }
+            if (!quiet) { staffChat(Messages.line(this, p, s)); noteAlert(p.getUniqueId(), score); s.shownNow = true; }
             s.alerted = true;
             if (s.localPoints && score > s.networkWritten && network != null) {      // share it with the network
                 s.networkWritten = score;
@@ -1059,6 +1066,14 @@ public final class ClientGuard extends JavaPlugin implements Listener {
     }
 
     private final Map<UUID, long[]> localLastAlert = new ConcurrentHashMap<>();
+    private final Map<UUID, List<CommandSender>> requesters = new ConcurrentHashMap<>();
+
+    /** /cg check and right-click in the window: a check without the pack; the result goes to whoever asked. */
+    void requestCheck(Player p, CommandSender by) {
+        requesters.computeIfAbsent(p.getUniqueId(), k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(by);
+        startProbe(p, false);
+        by.sendMessage(Messages.note("Checking " + p.getName() + " (no resource pack) - result in a few seconds."));
+    }
 
     private void noteAlert(UUID id, int score) {
         long[] v = {System.currentTimeMillis(), score};
@@ -1102,8 +1117,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
             case "check" -> {
                 Player p = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : null;
                 if (p == null) { sender.sendMessage(Messages.error("Player not online.")); return true; }
-                startProbe(p, false);
-                sender.sendMessage(Messages.note("Checking " + p.getName() + " (no resource pack) - result in a few seconds."));
+                requestCheck(p, sender);
             }
             case "info" -> {
                 Player p = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : null;

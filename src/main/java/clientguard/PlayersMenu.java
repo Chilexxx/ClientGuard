@@ -172,8 +172,7 @@ final class PlayersMenu implements InventoryHolder {
             Player p = Bukkit.getPlayer(r.id);
             if (p != null) {                                   // on this server: full card, re-check possible
                 if (type.isRightClick()) {
-                    pl.startProbe(p, false);
-                    viewer.sendMessage(Messages.note("Checking " + p.getName() + " - the result appears in chat."));
+                    pl.requestCheck(p, viewer);
                     open(page);
                 } else {
                     viewer.closeInventory();
