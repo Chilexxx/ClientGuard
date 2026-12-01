@@ -54,7 +54,6 @@ ClientGuard **never kicks or bans** anyone: it alerts staff, who decide. Everyth
   only with `require-resource-pack=true` is the probe pack required too. Otherwise players may click No and stay.
   `true` always forces it (a vanilla player who clicks No leaves; a client that declines and stays is flagged),
   `false` never does.
-- A short sign-editor flicker (a client-side sign, no block is placed), after the prompt was answered.
 - A passing player is not re-checked for `recheck-hours` (12 h).
 - Bedrock players via Geyser (brand / `00000000-0000-0000` UUIDs) and `clientguard.bypass` are skipped.
 
