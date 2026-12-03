@@ -292,7 +292,7 @@ public final class VelocityGuard {
     public com.velocitypowered.api.event.EventTask onBackendPack(ServerResourcePackSendEvent e) {
         if (!b("pack.wrap-server-packs", true) || http == null) return null;
         String url = e.getProvidedResourcePack().getUrl();
-        if (url == null || url.contains("/cg/") || url.contains("/cgw/")) return null;
+        if (url == null || !url.startsWith("http") || url.contains("/cg/") || url.contains("/cgw/")) return null;   // our own checks
         if (packs.containsKey(url)) { wrapPack(e); return null; }
         // first time this pack is seen: fetch it once (the event waits), then hand out the copy
         return com.velocitypowered.api.event.EventTask.async(() -> { fetchNow(url); if (packs.containsKey(url)) wrapPack(e); });
@@ -303,10 +303,8 @@ public final class VelocityGuard {
         String url = in.getUrl();
         byte[] orig = packs.get(url);
         Player p = e.getServerConnection().getPlayer();
-        // Velocity will not swap a pack the player already has loaded (same id): leave it, the result of the
-        // earlier download stands
-        for (ResourcePackInfo applied : p.getAppliedResourcePacks())
-            if (applied.getId().equals(in.getId())) { log("server pack " + p.getUsername() + ": already loaded, not checked again this session"); return; }
+        // Zone change: the player gets the same copy (same hash) again, so Velocity sees it is already loaded and skips
+        // it. Passing the original through instead would make the client load the pack a second time.
         try {
             long hours = Math.max(1, i("pack.wrap-refresh-hours", 24));
             MessageDigest md = MessageDigest.getInstance("SHA-256");

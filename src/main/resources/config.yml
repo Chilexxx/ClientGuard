@@ -54,6 +54,10 @@ network:
   remember-days: 30           # a flag counts on the other servers this long (0 = forever); /cg clear forgets it
   alert-poll-seconds: 3       # how often other servers' new alerts are fetched
 
+# Fake-link check: offers a resource pack whose link cannot exist. Vanilla rejects it silently (no prompt, no download,
+# nothing on screen); clients that fake their pack answers claim they loaded it. Does not touch your real pack.
+fake-link-probe: true
+
 sign-probe: true              # opens and closes an invisible sign editor for a moment (a short flicker)
 
 # Translation keys of mods. A key that comes back translated means that mod is installed.
@@ -124,6 +128,7 @@ weights:
   socket-http: 10             # the pack request EXACTLY matches a known hacked client's own socket-HTTP code
   scan-probes: 8              # sent 4+ plugin-scan probes (/icanhasbukkit, /bukkit:pl, /ver...); vanilla sends none
   custom-http: 6              # hand-written socket HTTP that is neither Java nor a known fingerprint
+  fake-link: 8                # said it loaded a pack whose link cannot exist (fakes its pack answers)
   fake-pack-status: 8         # client said "downloaded/loaded" but never downloaded the pack (pack spoofer)
   other-http: 3               # downloaded by an HTTP client that is not Java's (other modified clients)
   pack-ignored: 6             # never answered the pack prompt, yet turned the camera / typed meanwhile

@@ -57,12 +57,23 @@ ClientGuard **never kicks or bans** anyone: it alerts staff, who decide. Everyth
 - A passing player is not re-checked for `recheck-hours` (12 h).
 - Bedrock players via Geyser (brand / `00000000-0000-0000` UUIDs) and `clientguard.bypass` are skipped.
 
+## Fake-link check
+ClientGuard offers the player a resource pack with an impossible link (`invalid://clientguard`) and reads the answer.
+- **Vanilla** only accepts http and https links and answers "invalid URL" at once: no prompt, no download, no message.
+- **A client that fakes its pack answers** says the pack was loaded. Nothing can load from that link, so it is lying.
+
+It runs on join and in `/cg check`, also where packs are not forced. The server's real pack is not affected: the fake
+one has its own id, and its answer is removed from the connection before the server or other plugins see it. It shows
+that a client fakes answers, not which client it is; a mod that only skips server packs is flagged too.
+Off switch: `fake-link-probe: false`. Code: `FakeLink.java`.
+
 ## Checks and points (config `weights`)
 | Check | Catches | Points |
 |---|---|---|
 | `known-cheat` | a client from `cheat-clients` was recognised by its brand, plugin channels or mod/keybind probes (Meteor, Wurst, Aoba...), spoofed brand or not | 10 |
 | `socket-http` | the pack request **exactly** matches a known cheat client's own socket-HTTP code: `Host` right after the request line, only the game's own headers, then `Connection: keep-alive`, `Accept: */*` | 10 |
 | `scan-probes` | 4+ plugin-scan probes (`/`, `/ `, `/pl`, `/bukkit:pl`, `/ver`, `/icanhasbukkit`, `/?`...) | 8 |
+| `fake-link` | claims it loaded a pack whose link cannot exist (see "Fake-link check") | 8 |
 | `fake-pack-status` | reports "downloaded / loaded" for a brand-new pack it never fetched (pack spoofers, bots) | 8 |
 | `pack-declined-stayed` | declined the **required** pack and did not leave (vanilla disconnects itself) | 8 |
 | `custom-http` | hand-written socket HTTP that is neither Java nor a known fingerprint (other cheat clients) | 6 |
@@ -156,6 +167,8 @@ all off the main thread; tick time unchanged.
 - The same client with its pack blocker on: **flagged** `pack-refused`.
 - Header classifier, 11 cases: the known fingerprint (direct + via proxy), 4 look-alikes, Java 25, Java 21,
   Java via proxy, OkHttp, curl - all correct.
+- Fake-link check, live: a client that fakes pack answers was flagged (`fake-link`, its sign check was clean); the game's own
+  answer scored 0 on two servers behind Velocity, with a real server pack loaded and not reloaded on a zone change.
 - No live test yet: `scan-probes`, `fake-pack-status`, bot naming. Translation keys in `mod-keys` are best
   guesses: a wrong key never matches (no false positives).
 

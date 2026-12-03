@@ -114,6 +114,7 @@ final class Messages {
         synchronized (s) { if (!s.mods.isEmpty()) out.add(row("Mods seen", String.join(", ", s.mods), MODDED)); }
         out.add(row("Pack check", s.packSummary, NamedTextColor.WHITE));
         out.add(row("Sign check", s.signSummary, NamedTextColor.WHITE));
+        out.add(row("Fake link check", s.linkSummary, s.reasons.containsKey("fake-link") ? CHEAT : NamedTextColor.WHITE));
         if (withHint) out.add(Component.text("Click for details", DIM, TextDecoration.ITALIC));
         return out;
     }
@@ -148,6 +149,7 @@ final class Messages {
         {"socket-http", "the pack was downloaded by a known cheat client's own code"},
         {"scan-probes", "the client scanned the server's plugins"},
         {"fake-pack-status", "said the pack loaded but never downloaded it"},
+        {"fake-link", "said it loaded a pack whose link cannot exist; vanilla rejects it silently"},
         {"pack-declined-stayed", "declined a required pack and did not leave"},
         {"custom-http", "the pack was downloaded by hand-written (non-game) code"},
         {"pack-ignored", "hid the pack prompt and kept playing"},

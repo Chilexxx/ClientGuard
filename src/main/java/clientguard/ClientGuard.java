@@ -101,6 +101,8 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         volatile String httpRequest; volatile String httpFrom;
         final List<Status> statuses = new ArrayList<>();
         Location signAt; String[] signLines; boolean finished; boolean signOpened; boolean signStarted;
+        final List<String> linkAnswers = new java.util.concurrent.CopyOnWriteArrayList<>();   // fake-link check
+        boolean linkSent;
         long pushedAt;                                     // when the pack prompt was sent
         boolean baseSet; float baseYaw, basePitch;         // view direction once the prompt is on screen
         volatile String activeWhilePrompt;                 // what the player did while the prompt should block them
@@ -116,7 +118,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         final Set<String> channels = ConcurrentHashMap.newKeySet();
         int commandScans; boolean alerted;
         volatile boolean checking; boolean exempt; long checkedAt;      // for the players window
-        String packSummary = "-", signSummary = "-";
+        String packSummary = "-", signSummary = "-", linkSummary = "-";
         String networkClient; boolean localPoints; int networkWritten;   // network-wide results
         long networkCleanAt;                                             // passed a check on another server
         boolean shownNow;                                                // the last result went to staff chat
@@ -160,6 +162,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
 
     @Override public void onDisable() {
         stopPackServer();
+        for (Player p : Bukkit.getOnlinePlayers()) FakeLink.remove(p);
         if (network != null) network.stop();
         saveData();
     }
@@ -602,6 +605,16 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         Probe pr = new Probe(p);
         probes.put(p.getUniqueId(), pr);
 
+        // fake-link check: a pack that cannot exist. Vanilla rejects it silently, pack spoofers claim they loaded it.
+        if (getConfig().getBoolean("fake-link-probe", true) && !exempt(p)) {
+            try {
+                FakeLink.send(p, pr.linkAnswers::add);
+                pr.linkSent = true;
+            } catch (Exception ex) {
+                getLogger().warning("fake-link check for " + p.getName() + " failed: " + ex);
+            }
+        }
+
         if (withPack && getConfig().getBoolean("pack.enabled", true) && (httpServer != null || gamePortHooked)) {
             try {
                 pr.zip = makePack(pr.token);
@@ -777,6 +790,16 @@ public final class ClientGuard extends JavaPlugin implements Listener {
         Session s = sessions.computeIfAbsent(p.getUniqueId(), k -> new Session());
         List<String> info = new ArrayList<>();
 
+        // ---- fake link (how and why: see FakeLink)
+        if (pr.linkSent) {
+            List<String> link = new ArrayList<>(pr.linkAnswers);
+            info.add("fake link: " + link);
+            if (FakeLink.faked(link))
+                addReason(p, s, "fake-link", "said a resource pack with an impossible link was loaded (fakes its pack answers)");
+            s.linkSummary = FakeLink.faked(link) ? "claims it loaded a pack that cannot exist"
+                    : link.isEmpty() ? "no answer" : "rejected, like vanilla";
+        }
+
         // ---- pack
         List<Status> st;
         synchronized (pr.statuses) { st = new ArrayList<>(pr.statuses); }
@@ -894,7 +917,7 @@ public final class ClientGuard extends JavaPlugin implements Listener {
     }
 
     /** Reasons that mean the client hides or fakes something. */
-    private static final List<String> HIDING = List.of("fake-pack-status", "translation-blocked", "keybind-blocked",
+    private static final List<String> HIDING = List.of("fake-pack-status", "fake-link", "translation-blocked", "keybind-blocked",
             "brand-spoof", "pack-refused", "other-http", "custom-http", "sign-ignored");
 
     /** First "client-names" entry (in config order: hacked clients first, loaders last) found in any of the texts. */

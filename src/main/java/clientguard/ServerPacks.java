@@ -161,7 +161,7 @@ final class ServerPacks {
             ctor = k.getConstructor(UUID.class, String.class, String.class, boolean.class, Optional.class);
         }
         String url = (String) mUrl.invoke(msg);
-        if (url == null || url.contains("/cg/") || url.contains("/cgw/")) return msg;      // our own probe pack
+        if (url == null || !url.startsWith("http") || url.contains("/cg/") || url.contains("/cgw/")) return msg;   // our own checks
         Pack pack = packs.get(url);
         if (pack == null) { fetch(url); return msg; }                                     // not ready: unchanged
         Object conn = ch.pipeline().get("packet_handler");
